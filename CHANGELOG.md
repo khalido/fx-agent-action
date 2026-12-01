@@ -8,6 +8,47 @@ break and how a release is cut.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-01
+
+Checked against fx 0.0.18.
+
+### Added
+
+- Subagent token usage from `fx ask --json` (fx 0.0.18+) is included in the
+  footer's cost estimate and `max_cost` check, and subagent transcripts
+  (`fx session <id>/<name> --json`) are rendered in the session HTML artifact.
+- `Configure fx` verifies `provider_order`, `provider_strict`, and unknown
+  top-level settings via `fx config --json` (fx 0.0.17+).
+
+### Changed
+
+- Reworked the base prompt's writing rules into one structured block for
+  clearer GitHub comments: inline backticks for paths, symbols, routes, and
+  short commands; fenced blocks for multi-flag commands and snippets;
+  scannable bold lead-ins and plain `###` headings; parallel list structure;
+  no invented counts or behaviour; and decision defaults ("what happens if
+  nobody acts").
+- In `answer` mode, when asked for a change or PR, the agent now states
+  plainly that the job cannot open one and any scratch edits were discarded,
+  instead of writing in past tense as though changes landed.
+- The `agent`-mode `open-pr` shipping block is omitted when running the
+  built-in issue note (`prompts/issue.md`), removing the conflict with
+  "no pull request from a note".
+- Isolated fx's profile per run under `FX_HOME="$RUNNER_TEMP/fx-home"` (fx
+  0.0.17+) so self-hosted runners never touch `~/.fx`, and disabled
+  `session_titles` and `cache_warming` for throwaway CI runs.
+- Memory compaction runs in a scratch `FX_HOME` with `context: false`,
+  `first_call_tool_choice: "none"`, `max_agent_steps: 1`, and tools denied, so
+  it no longer ships `AGENTS.md` or holds a shell.
+- Shorter README opening, one answers-only recipe, and trust notes in one
+  section (#30).
+
+### Fixed
+
+- Shortened the `open-pr` skill description from 245 to 180 characters so fx
+  0.0.17+'s `toolbox` menu no longer truncates it at 200 characters, and
+  added a 200-character check to CI.
+
 ## [1.4.0] - 2026-11-02
 
 Checked against fx 0.0.16.
@@ -376,7 +417,8 @@ what changed.
   [`docs/agent-memory.md`](docs/agent-memory.md) as the surveys behind the
   choices.
 
-[Unreleased]: https://github.com/khalido/fx-agent-action/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/khalido/fx-agent-action/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/khalido/fx-agent-action/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/khalido/fx-agent-action/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/khalido/fx-agent-action/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/khalido/fx-agent-action/compare/v1.1.0...v1.2.0
