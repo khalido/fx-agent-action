@@ -7,7 +7,7 @@ The skills this action copies into `~/.fx/skills/` on every run, and candidates 
 - **Rare, and done the same way each time.** Something every run needs goes in the base block in `scripts/build-prompt.sh` instead.
 - **Works in any repo.** Every consuming repo gets it. A repo-specific procedure goes in that repo's `.github/fx/skills/`.
 - **Needs no GitHub token.** The agent holds none. Anything that needs the API is a step in the action that writes a file for the agent to read, like `issues.json` for the note.
-- **Earns its description.** Each skill's `description` goes into every request, about 40 tokens. Since fx 0.0.16 the body is sent only with the turn that invokes it.
+- **Earns its description.** Each skill's `description` goes into every request, about 40 tokens, and fx 0.0.17+ truncates descriptions in the `toolbox` menu at 200 characters (checked in `check.yml`). Since fx 0.0.16 the body is sent only with the turn that invokes it.
 
 ## Shipped
 

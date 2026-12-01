@@ -460,7 +460,7 @@ Every consumer is a repo KO can reach, which is what makes this safe.
 token for a named bot, and for CI to run on what it pushes. No hosted service,
 ever — that is the line between this and the opencode model.
 
-## fx facts, last checked against 0.0.16
+## fx facts, last checked against 0.0.18
 
 Verified against the binary, so nobody re-checks them from memory. A fact that
 names an older version was not rechecked on the newer one. Recheck
@@ -500,11 +500,11 @@ its session. Rewrite a fact when it changes; do not add a dated one on top.
   `providers` and `provider` in a repo file are refused
   (`ignored_project_user_only_setting`), so a PR cannot point the gateway key
   at another endpoint.
-- **`fx status --json` reports model, mode, step limit and effort, and
-  nothing else we set**: not routing, not rules (`fx permissions --json` has
-  those). Effort is echoed unvalidated, like rule keys (`"hgih"` comes back
-  as `"hgih"`), and reads `auto` when unset. Routing cannot be read back; fx refusing a malformed
-  file is the check.
+- **`fx status --json` reports model, mode, step limit and effort; `fx config --json` (0.0.17+) reports everything else** including `provider_order`, `provider_strict`, `origin` (`project` vs `global`), and `"unknown": []` for mistyped top-level keys. Effort and permission rule sub-keys (`edti`) still echo unvalidated, so Configure keeps `fx permissions --json` alongside `fx config --json`.
+- **`FX_HOME` (0.0.17+) moves the profile folder from `~/.fx`.** The action sets `FX_HOME="$RUNNER_TEMP/fx-home"` so self-hosted runners never clobber `~/.fx`, and `memory.sh` runs compaction in its own scratch `FX_HOME` with `context: false`, `first_call_tool_choice: "none"`, and tools denied.
+- **`session_titles` and `cache_warming` are set to `false`** in `settings.json` (0.0.17+): throwaway single-turn CI runs need neither background title calls nor 30-minute Claude cache-warming pings.
+- **Skill descriptions in `toolbox` stop at 200 characters** (0.0.17+, down from 1,024; `toolbox` replaced `skill`, `capability_search`, and `mcp_select_tool`). `check.yml` enforces `<= 200` on `skills/*/SKILL.md`.
+- **Workspace discovery now includes `.fx/skills/` and `.fx/agents/`** (0.0.17+): repo-scoped agent profiles in `.fx/agents/<name>/profile.json` + `prompt.md` sit on the same trust boundary as `AGENTS.md` and `skills/`.
 - **The shell takes two rule keys.** An allow binds under `bash` and not
   under `shell`: with `shell` alone every command went to the auto reviewer
   (`openai/gpt-5.6-luna` on 0.0.11), one billed call each, and a caution
@@ -516,12 +516,14 @@ its session. Rewrite a fact when it changes; do not add a dated one on top.
   (`ls scripts | wc -l`) is reviewed under `bash: {"*": "allow"}` all the
   same, one call each, on 0.0.11 through 0.0.14; fx's docs do not say
   so. About $0.0002 a call, so the risk is a caution blocking a routine
-  `grep | head`, not the money. `full-access` is not the fix: read mode rides
-  on the checks it turns off.
+  `grep | head`, not the money (0.0.17 narrowed auto mode to hold only for
+  prompt injection or harm to the machine). `full-access` is not the fix: read
+  mode rides on the checks it turns off.
 - **Rule keys are not validated**, and an unparseable file is dropped whole.
   See the decisions above; it is why Configure reads back.
-- **`fx doctor --json` runs no model call** and names a checkout's `.fx.json`
-  in its `config` check; Configure logs it.
+- **`fx doctor --json` runs no model call**, names a checkout's `.fx.json`
+  in its `config` check, and since 0.0.17 tests the gateway credential live
+  and exits `1` when any check fails (Configure logs it under `|| true`).
 - **A checkout's `.mcp.json` is inert.** Project MCP servers stay pending
   until trusted from the profile, which is fresh every job. Do not "fix" this
   with `fx mcp trust approve-all`.
@@ -559,10 +561,12 @@ its session. Rewrite a fact when it changes; do not add a dated one on top.
 - **fx keeps no spend ledger and no generation ids** (0.0.14). `fx ask
   --json` has `usage.{input_tokens,output_tokens}` for the main agent, plus
   `cache_read_tokens` and `cache_write_tokens` when the provider reports them
-  (0.0.16). The total includes them: measured, 10,240 of 20,900 cached on
-  deepseek-v4.1-flash via baseten, and 14,939 read plus 15,708 written of
-  30,653 on claude-haiku-5.5 via anthropic, `model` and
-  `resolved_provider`, and that is all. `fx usage --json` is the
+  (0.0.16), and a `subagents[]` array with per-subagent `name`, `id`, and
+  `usage` (0.0.18, priced in `cost.sh` and rendered from `fx session
+  <id>/<name> --json` in `session-html.py`). The total includes cached tokens:
+  measured, 10,240 of 20,900 cached on deepseek-v4.1-flash via baseten, and
+  14,939 read plus 15,708 written of 30,653 on claude-haiku-5.5 via anthropic,
+  `model` and `resolved_provider`, and that is all. `fx usage --json` is the
   gateway's period report, refused without a paid plan. See the cost decision
   above.
 

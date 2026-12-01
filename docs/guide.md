@@ -249,8 +249,8 @@ The footer on every comment has the model, the provider that served it
 (`via deepseek`), tokens in and out, the cost in cents and the seconds. The
 cost is an estimate, marked `~`: the run's tokens at the list price of the
 provider that served it, cache reads at the cache rate, and `max_cost`
-compares against it. The tokens are the main agent's; the auto reviewer,
-subagents and web search are not in them, so it runs a little low. The
+compares against it. Since fx 0.0.18 subagent tokens are included too; the
+auto reviewer and web search are not, so it still runs a little low. The
 gateway key's budget is the real number. A comment that gets rewritten stacks
 its earlier runs underneath and a total. The script does the adding.
 

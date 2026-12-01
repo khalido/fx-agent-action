@@ -1,6 +1,6 @@
 ---
 name: open-pr
-description: Ship a change you made in this checkout as a draft pull request. Use after you were asked to fix or add something, made the change, and ran the repository's checks. You write one file; the workflow does the branch, the push and the pull request.
+description: Ship a tested change in this checkout as a draft pull request. Use after making a requested change and running the repo's checks; you write .agent-pr.md and the workflow pushes it.
 ---
 
 # Open a pull request

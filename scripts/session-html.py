@@ -53,13 +53,8 @@ def block(label, body, open_by_default=False):
     return f'<details{state}><summary>{esc(label)}</summary><pre>{esc(body)}</pre></details>'
 
 
-def render(session, meta):
-    out = ['<!doctype html><meta charset="utf-8">',
-           f'<title>fx session {esc(session.get("id", ""))}</title>',
-           f'<style>{CSS}</style>',
-           '<h1>fx session</h1>',
-           f'<p class="meta">{esc(meta)}</p>']
-
+def render_turns(session):
+    out = []
     for turn in session.get('history') or []:
         asked = (turn.get('user') or {}).get('text')
         if asked:
@@ -101,8 +96,41 @@ def render(session, meta):
 
         if turn.get('assistant'):
             out.append(f'<div class="turn"><div class="who">Answered</div><pre>{esc(turn["assistant"])}</pre></div>')
+    return out
 
+
+def render(session, meta, subagents=None):
+    out = ['<!doctype html><meta charset="utf-8">',
+           f'<title>fx session {esc(session.get("id", ""))}</title>',
+           f'<style>{CSS}</style>',
+           '<h1>fx session</h1>',
+           f'<p class="meta">{esc(meta)}</p>']
+    out.extend(render_turns(session))
+    for name, sub in subagents or []:
+        out.append(f'<h2>Subagent: {esc(name)}</h2>')
+        out.extend(render_turns(sub))
     return '\n'.join(out)
+
+
+def load_subagents(session_id):
+    result_path = os.environ.get('RESULT_PATH', '')
+    if not result_path or not os.path.isfile(result_path):
+        return []
+    try:
+        names = [s.get('name') for s in (json.load(open(result_path, encoding='utf-8')).get('subagents') or [])
+                 if isinstance(s, dict) and s.get('name')]
+    except (OSError, ValueError):
+        return []
+    loaded = []
+    for name in names:
+        raw = subprocess.run(['fx', 'session', f'{session_id}/{name}', '--json'],
+                             capture_output=True, text=True)
+        if raw.returncode == 0 and raw.stdout.strip():
+            try:
+                loaded.append((name, json.loads(raw.stdout)))
+            except ValueError:
+                pass
+    return loaded
 
 
 def main():
@@ -114,8 +142,9 @@ def main():
               f'{raw.stderr.strip()[:200]}', file=sys.stderr)
         return 0
     meta = os.environ.get('SESSION_META', '')
+    subagents = load_subagents(session_id)
     with open(dest, 'w', encoding='utf-8') as fh:
-        fh.write(render(json.loads(raw.stdout), meta))
+        fh.write(render(json.loads(raw.stdout), meta, subagents))
     print(f'Wrote {dest}', file=sys.stderr)
     return 0
 

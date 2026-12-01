@@ -197,7 +197,13 @@ jobs:
           for f in skills/*/SKILL.md; do
             head -1 "$f" | grep -qx -- '---' || { echo "::error::$f: no frontmatter"; exit 1; }
             grep -q '^name: ' "$f" || { echo "::error::$f: no name"; exit 1; }
-            grep -q '^description: ' "$f" || { echo "::error::$f: no description"; exit 1; }
+            desc=$(sed -n 's/^description: //p' "$f" | head -n1)
+            [ -n "$desc" ] || { echo "::error::$f: no description"; exit 1; }
+            # fx 0.0.17+ truncates skill descriptions in the toolbox menu at 200 characters.
+            if [ "${#desc}" -gt 200 ]; then
+              echo "::error::$f: description is ${#desc} chars (fx toolbox truncates at 200)"
+              exit 1
+            fi
           done
 
       - name: python

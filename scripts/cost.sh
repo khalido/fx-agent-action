@@ -19,10 +19,12 @@
 # and `fx usage` reads the gateway's spend report, which needs a paid plan and
 # covers a whole period, so tokens are all there is. They are the main agent's
 # only: the auto reviewer, subagents and Exa are not in them, so the figure
-# runs low by that much. Cached tokens that exceed the input total mean fx
-# changed what `input_tokens` counts (measured inclusive on 0.0.16, DeepSeek
-# and Claude): that warns and prints no cost rather than a wrong one. Never
-# fails the run: nothing to say prints nothing.
+# runs low by that much; since 0.0.18 `fx ask --json` reports `.subagents[]`
+# usage alongside the main agent's, so subagent tokens are included when
+# present. Cached tokens that exceed the input total mean fx changed what
+# `input_tokens` counts (measured inclusive on 0.0.16, DeepSeek and Claude):
+# that warns and prints no cost rather than a wrong one. Never fails the run:
+# nothing to say prints nothing.
 set -euo pipefail
 
 [ "$#" -gt 0 ] || exit 0
@@ -36,13 +38,14 @@ fi
 
 # Per-provider prices, one file per model, kept across calls like the catalog.
 endpoints=()
-for model in $(jq -r '.model // empty' "$@" 2>/dev/null | sort -u); do
+for model in $(jq -r '.model // empty, (.subagents[]?.model // empty)' "$@" 2>/dev/null | sort -u); do
   f="$tmp/fx-endpoints-${model//\//_}.json"
   [ -s "$f" ] || curl -fsSL --max-time 15 "https://ai-gateway.vercel.sh/v1/models/$model/endpoints" > "$f" 2>/dev/null || rm -f "$f"
   [ -s "$f" ] && endpoints+=("$f")
 done
 
-over=$(jq -r 'select((.usage.cache_read_tokens // 0) + (.usage.cache_write_tokens // 0) > (.usage.input_tokens // 0))
+over=$(jq -r '(. as $p | [., (.subagents[]? | {model: (.model // $p.model), usage: .usage})])[]
+  | select((.usage.cache_read_tokens // 0) + (.usage.cache_write_tokens // 0) > (.usage.input_tokens // 0))
   | "\(.model): \(.usage.cache_read_tokens // 0) read + \(.usage.cache_write_tokens // 0) written > \(.usage.input_tokens // 0) input"' "$@" 2>/dev/null || true)
 if [ -n "$over" ]; then
   echo "::warning::No cost: cached tokens exceed input_tokens, so fx's usage fields changed meaning. $(printf '%s' "$over" | tr '\n' ' ')" >&2
@@ -67,6 +70,7 @@ summary=$(jq -sc --slurpfile cat "$catalog" --slurpfile ep <(cat /dev/null ${end
       | if $h != null then ($h[$k] // $h.input // 0)
         else ($price[$m][$k] // $price[$m].input // "0") | tonumber end;
   select(length > 0)
+  | map(. as $p | [., (.subagents[]? | {model: (.model // $p.model), resolved_provider: (.resolved_provider // $p.resolved_provider), usage: .usage})]) | add
   | map({m: .model, p: (.resolved_provider // ""), i: (.usage.input_tokens // 0), o: (.usage.output_tokens // 0),
          r: (.usage.cache_read_tokens // 0), w: (.usage.cache_write_tokens // 0)})
   | if any(.[]; $price[.m] == null and (.i + .o) > 0) then empty else . end

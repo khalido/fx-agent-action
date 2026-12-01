@@ -128,10 +128,24 @@ save)
       cat "$file"
     } > "$prompt"
     # No GH_TOKEN for fx: the step that calls this has one for the save below.
+    # Run in a scratch FX_HOME (fx 0.0.17+) with context off and tools denied:
+    # compaction rewrites one file and should neither ship AGENTS.md nor hold a shell.
+    compact_home="$state/fx-home"
+    mkdir -p "$compact_home"
+    src_settings="${FX_HOME:-$HOME/.fx}/settings.json"
+    compact_overrides='{context:false, max_agent_steps:1, first_call_tool_choice:"none",
+      session_titles:false, cache_warming:false,
+      permission_mode:"auto", permission:{edit:{"*":"deny"}, bash:{"*":"deny"}, shell:{"*":"deny"}}}'
+    if [ -f "$src_settings" ]; then
+      jq "({models, provider_order, provider_strict} | with_entries(select(.value != null))) + $compact_overrides" \
+        "$src_settings" > "$compact_home/settings.json"
+    else
+      jq -n "$compact_overrides" > "$compact_home/settings.json"
+    fi
     # A time limit, because fx waits indefinitely for an endpoint it cannot
     # reach; `timeout` is GNU, so a runner without it goes without.
     limit=(); command -v timeout >/dev/null && limit=(timeout -k 30 300)
-    env -u GH_TOKEN ${limit[@]+"${limit[@]}"} fx ask --json --no-save --quiet -- "$(cat "$prompt")" > "$state/compact.json" 2>/dev/null || true
+    env -u GH_TOKEN FX_HOME="$compact_home" ${limit[@]+"${limit[@]}"} fx ask --json --no-save --quiet < "$prompt" > "$state/compact.json" 2>/dev/null || true
     if compacted=$(jq -r '.final_output // empty' "$state/compact.json" 2>/dev/null) \
        && [ -n "$compacted" ] && [ "$(printf '%s\n' "$compacted" | wc -l | tr -d ' ')" -le "$((cap + 5))" ]; then
       printf '%s\n' "$compacted" > "$file"
