@@ -64,6 +64,7 @@ jobs:
     if: >-
       (
         github.event_name == 'issues' &&
+        github.event.issue.state == 'open' &&
         github.event.issue.user.type != 'Bot' &&
         (github.event.repository.private ||
          contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association))

@@ -8,6 +8,12 @@ break and how a release is cut.
 
 ## [Unreleased]
 
+### Fixed
+
+- Guard the `issues` trigger in `examples/fx.yml` and `README.md` with
+  `github.event.issue.state == 'open'` so editing a closed issue does not
+  refresh its note.
+
 ## [1.5.0] - 2026-12-01
 
 Checked against fx 0.0.18.

@@ -23,7 +23,8 @@ on:
 jobs:
   fx:
     if: >-
-      (github.event_name == 'issues' && github.event.issue.user.type != 'Bot' &&
+      (github.event_name == 'issues' && github.event.issue.state == 'open' &&
+       github.event.issue.user.type != 'Bot' &&
        (github.event.repository.private ||
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)))
       || (github.event_name == 'issue_comment' && contains(github.event.comment.body, '/fx') &&
