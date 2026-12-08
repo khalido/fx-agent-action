@@ -48,6 +48,26 @@ def hide_only(text: str) -> str:
     return INVISIBLE.sub('', HTML_COMMENT.sub('', text))
 
 
+# Single-pass tokenizer for defang_mentions: skip fenced code (``` or ~~~),
+# inline code spans (1+ backticks), and URLs before matching bare @mentions.
+MENTION_TOKEN = re.compile(
+    r'(?P<fence>(?:^|\n)[ \t]*(?P<fdelim>`{3,}|~{3,})[^\n]*\n[\s\S]*?\n[ \t]*(?P=fdelim)[ \t]*(?=\n|$))'
+    r'|(?P<code>(?P<cdelim>`+)(?!`)[^\n]+?(?<!`)(?P=cdelim)(?!`))'
+    r'|(?P<url>https?://[^\s<>()]+)'
+    r'|(?<![A-Za-z0-9./`@-])(?<![A-Za-z0-9]_)'
+    r'(?P<mention>@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)?)'
+)
+
+
+def defang_mentions(text: str) -> str:
+    """Wrap unbackticked GitHub @mentions in backticks so posted comments never page people."""
+    def repl(m: re.Match[str]) -> str:
+        if m.group('mention'):
+            return f"`{m.group('mention')}`"
+        return m.group(0)
+    return MENTION_TOKEN.sub(repl, text)
+
+
 def sanitize(text: str) -> str:
     text = HTML_COMMENT.sub('', text)
     text = IMAGE_ALT.sub(r'![image](\1)', text)
@@ -60,6 +80,15 @@ def sanitize(text: str) -> str:
 
 
 if __name__ == '__main__':
+    if len(sys.argv) >= 3 and sys.argv[1] == '--defang-mentions':
+        path = sys.argv[2]
+        with open(path, encoding='utf-8', errors='replace') as fh:
+            original = fh.read()
+        cleaned = defang_mentions(original)
+        if cleaned != original:
+            with open(path, 'w', encoding='utf-8') as fh:
+                fh.write(cleaned)
+        sys.exit(0)
     path = sys.argv[1]
     with open(path, encoding='utf-8', errors='replace') as fh:
         original = fh.read()

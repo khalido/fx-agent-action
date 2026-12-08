@@ -165,7 +165,11 @@ esac
 # the PR's merge ref points at it; good enough for a review read that week.
 # The prefix is `working_directory`, which the agent's paths are relative to.
 sha="$(git rev-parse HEAD 2>/dev/null || true)"
-blob="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/blob/$sha/$(git rev-parse --show-prefix 2>/dev/null || true)"
+repo_prefix="$(git rev-parse --show-prefix 2>/dev/null || true)"
+blob="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/blob/$sha/$repo_prefix"
+helper_list="$RUNNER_TEMP/fx-helper-files.z"
+: > "$helper_list"
+record_helper() { printf '%s\0' "${repo_prefix}$1" >> "$helper_list"; }
 {
   printf 'You are the fx coding agent, running inside a GitHub Actions runner on a\n'
   printf 'checkout of this repository'
@@ -357,11 +361,13 @@ shown. Write for a busy engineer (or the next agent) who knows this codebase:
 - **Be exact about evidence and next steps.** Name the file someone should
   open and say what is in it; a number you verified beats another path. Never
   invent a count, date, or behaviour you did not read — omit it or label it
-  unverified. If someone has to decide or act next, say what, give your
+  unverified. If you spot an unrelated bug or code smell while reading, keep
+  it out of any fix and mention it in a short note at the end for a human to
+  file separately. If someone has to decide or act next, say what, give your
   recommendation first, and note what happens if nobody acts. If you found
-  nothing useful, say so in one line. If you shipped a change, say in a
-  sentence or two what you changed and what you left alone (the comment links
-  to the pull request).
+  nothing useful, say so in one line (unless your instructions tell you to
+  stay quiet). If you shipped a change, say in a sentence or two what you
+  changed and what you left alone (the comment links to the pull request).
 - **Match length to the ask** unless your instructions set a length: around
   250 words for a question; a short TL;DR followed by `###` sections for an
   "analyse", "report", or "deep dive" request.
@@ -396,29 +402,45 @@ TXT
 # --- 2. the instruction ------------------------------------------------------
 cat "$instruction" >> "$prompt_path"
 
-# On an issue event the note prompt cites `issues.json`, so it can say
-# "duplicates #98". fx holds no GitHub token, so the list is fetched here and
-# left in the workspace as a file. Before the tree snapshot, so it never lands
-# in a pull request.
+# On an issue event the note prompt cites `issues.json` and `prs.json`, so it
+# can say "duplicates #98" or "open PR #42 already touches this". fx holds no
+# GitHub token, so both lists are fetched here and left in the workspace as
+# files. Before the tree snapshot, so neither ever lands in a pull request.
+sanitize_titles() {
+  python3 - "$(dirname "$0")" "$1" <<'PYSAN'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from sanitize import sanitize
+p = sys.argv[2]
+with open(p, encoding='utf-8', errors='replace') as fh:
+    items = json.load(fh)
+for it in items:
+    if isinstance(it.get('title'), str):
+        it['title'] = sanitize(it['title'])
+with open(p, 'w', encoding='utf-8') as fh:
+    json.dump(items, fh, ensure_ascii=False)
+PYSAN
+}
+
 if [ "$event_name" = "issues" ] && [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
   if gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 300 \
        --json number,title,state,labels,createdAt > issues.json 2>"$RUNNER_TEMP/gh-issues.err"; then
     # Titles are stranger-authored text the agent will read outside the
     # fenced block, so they get the same hidden-markup stripping.
-    python3 - "$(dirname "$0")" issues.json <<'PYSAN'
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from sanitize import sanitize
-p = sys.argv[2]
-items = json.load(open(p))
-for it in items:
-    if isinstance(it.get('title'), str):
-        it['title'] = sanitize(it['title'])
-json.dump(items, open(p, 'w'), ensure_ascii=False)
-PYSAN
+    sanitize_titles issues.json
+    record_helper issues.json
   else
     echo "::warning::Could not fetch the issue list for issues.json: $(tr '\n' ' ' < "$RUNNER_TEMP/gh-issues.err")" >&2
     rm -f issues.json
+  fi
+  if gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 50 \
+       --json number,title,headRefName,isDraft,createdAt > prs.json 2>"$RUNNER_TEMP/gh-prs.err"; then
+    sanitize_titles prs.json
+    record_helper prs.json
+  else
+    # Soft skip: jobs without pull-requests: read cannot list PRs.
+    echo "Skipping prs.json: $(tr '\n' ' ' < "$RUNNER_TEMP/gh-prs.err" | head -c 160)" >&2
+    rm -f prs.json
   fi
 fi
 
@@ -489,6 +511,47 @@ if [ -n "$issue" ]; then
       # the agent, rather than hand it an empty diff as if the PR were empty.
       echo "::warning::Could not fetch the PR diff (the job may need pull-requests: read): $(tr '\n' ' ' < "$RUNNER_TEMP/fx-diff.err" | head -c 200)" >&2
       printf '\n\n## The diff\n\nNot available to this run: the job token could not read it. Work from the files in the checkout.\n' >> "$ctx"
+    fi
+  fi
+
+  # On a PR, pre-fetch failing CI check names and failed GitHub Actions logs
+  # into `ci-failures.log` (before the tree snapshot, so it never lands in a
+  # PR). Keeps GH_TOKEN out of fx while letting `/fx why is CI red?` read the
+  # actual failure output without burning prompt tokens when CI is green.
+  if [ -n "$is_pr" ] && [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+    checks_json="$RUNNER_TEMP/fx-pr-checks.json"
+    # `gh pr checks` exits 1 when checks fail and 8 when checks are pending,
+    # even with --json, so capture stdout and validate the JSON array instead.
+    gh pr checks "$issue" --repo "$GITHUB_REPOSITORY" --json name,state,bucket,link > "$checks_json" 2>/dev/null || true
+    if [ -s "$checks_json" ] && jq -e 'type == "array"' "$checks_json" >/dev/null 2>&1; then
+      failed_list=$(jq -r '.[] | select(.bucket == "fail") | "- \(.name) (\(.state))"' "$checks_json" 2>/dev/null || true)
+      if [ -n "$failed_list" ]; then
+        {
+          printf '\n\n## Failing CI checks\n\n%s\n' "$failed_list"
+        } >> "$ctx"
+        run_ids=$(jq -r '[.[] | select(.bucket == "fail") | .link // "" | capture("/actions/runs/(?<id>[0-9]+)")? | .id] | unique | .[:3][]' "$checks_json" 2>/dev/null || true)
+        if [ -n "$run_ids" ]; then
+          : > ci-failures.log
+          for rid in $run_ids; do
+            raw_log="$RUNNER_TEMP/fx-ci-$rid.log"
+            if gh run view "$rid" --repo "$GITHUB_REPOSITORY" --log-failed > "$raw_log" 2>/dev/null && [ -s "$raw_log" ]; then
+              {
+                printf '=== Failed GitHub Actions run %s ===\n' "$rid"
+                tail -c 25000 "$raw_log"
+                printf '\n'
+              } >> ci-failures.log
+            fi
+          done
+          if [ -s ci-failures.log ]; then
+            python3 "$(dirname "$0")/sanitize.py" ci-failures.log
+            python3 "$(dirname "$0")/redact.py" ci-failures.log "ci-failures.log"
+            record_helper ci-failures.log
+            printf '\nFailed GitHub Actions logs (tail per run) were saved to `ci-failures.log` in the workspace; read it if relevant to the request.\n' >> "$ctx"
+          else
+            rm -f ci-failures.log
+          fi
+        fi
+      fi
     fi
   fi
 fi

@@ -27,9 +27,10 @@ How to work: the repo's own instructions are already in your context, so start
 by grepping for what the issue names, and read the two or three files that
 matter.
 `git log -S` and `git blame` say when and why a line changed. `issues.json`
-in the workspace lists this repo's issues — number, title, state and labels
-only, no bodies, so a missing body there means nothing; name the issue this
-one duplicates or depends on, by number. If the issue is about adopting or
+and `prs.json` (when present) in the workspace list this repo's issues and
+open pull requests — titles and metadata only, no bodies, so a missing body
+there means nothing; name the issue or open PR this one duplicates, depends
+on, or overlaps with, by number. If the issue is about adopting or
 changing a library, tool or approach, one web search restricted to the last
 six months, the project's own site and news.ycombinator.com ahead of
 listicles. Don't read the whole repo, and stop once the issue is clear.
@@ -52,3 +53,8 @@ commit, or use narrower words.
 You are pointing, not building: no code, no effort estimates, and no pull
 request from a note. Saying what you would change and where is useful;
 making it is for a run someone asks for.
+
+If the issue is already clear and complete and you found nothing non-obvious
+in the code or history to add, reply with `NO_COMMENT` and nothing else. The
+action will skip posting a comment and leave a 👍 on the issue to show you
+checked it.

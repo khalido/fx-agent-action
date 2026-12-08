@@ -5,20 +5,23 @@ what you need, read it, delete it when it goes stale.
 
 ```bash
 cd refs
-gh repo clone shaftoe/pi-coding-agent-action
+gh repo clone shaftoe/pi-coding-agent-action -- --depth 1
+gh repo clone dceoy/opencode-action -- --depth 1
 gh repo clone anomalyco/opencode -- --depth 1 --filter=blob:none
 gh repo clone anthropics/claude-code-action -- --depth 1
 ```
 
 Refresh with `git -C refs/<name> pull` before trusting anything you read here;
-all three move weekly. `docs/prior-art.md` is the distilled survey of these and
+these move weekly. `docs/prior-art.md` is the distilled survey of these and
 a dozen more; start there, and come here for the source.
 
 | Repo | Why it's here |
 |---|---|
-| [shaftoe/pi-coding-agent-action](https://github.com/shaftoe/pi-coding-agent-action) | The closest prior art: a JS action that puts every piece of GitHub logic in the action itself. `packages/pi-platform-github/` is the part worth reading — reactions, comment upsert (two markers), the sanitizer, and the seven GitHub tools it hands the agent. No actor gating inside the action; the README tells the caller to do it in the workflow `if:`. |
-| [anomalyco/opencode](https://github.com/anomalyco/opencode) | The opposite design: `github/action.yml` is a thin composite that installs the binary and runs `opencode github run`, so the GitHub logic lives in the agent — in `packages/opencode/src/cli/cmd/github.handler.ts`, not `github/index.ts`, which is dead code that disagrees with it. Also the reference for a GitHub App + OIDC token exchange. |
-| [anthropics/claude-code-action](https://github.com/anthropics/claude-code-action) | The most developed of the three. `docs/security.md` is the one to read — actor write-access checks (`src/github/validation/{permissions,actor,trigger}.ts` is the code), the hidden-markup list we now strip, why it stops at a branch and a link rather than a PR. `docs/solutions.md` is a catalogue of workflows worth stealing; `agent-approval-check/` is the N-human-approvals gate. |
+| [shaftoe/pi-coding-agent-action](https://github.com/shaftoe/pi-coding-agent-action) | Marketplace: `pi-github-action`. The closest JS-action relative: puts every piece of GitHub logic in the action itself (`packages/pi-platform-github/` — reactions, two-marker comment upsert, sanitizer, seven GitHub tools). No actor gating inside the action; relies on the workflow `if:`. |
+| [dceoy/opencode-action](https://github.com/dceoy/opencode-action) | Marketplace: `opencode-github-action`. Fellow composite shell-script action (`action.yml` + `scripts/run-opencode.sh`), filling the gap after `anomalyco/opencode` removed its built-in GitHub action in v2.2.0. Worth stealing from: `minimum-release-age` (default `24h` cooldown before installing a new CLI release) and isolated `review-only` mode (temp `HOME`, strips repo config). Same author ships [dceoy/pi-action](https://github.com/dceoy/pi-action) and [dceoy/pr-loop](https://github.com/dceoy/pr-loop). |
+| [anomalyco/opencode](https://github.com/anomalyco/opencode) | Historical reference for an agent-embedded GitHub handler (`packages/opencode/src/cli/cmd/github.handler.ts`) and GitHub App + OIDC token exchange. Native `anomalyco/opencode/github` action removed in v2.2.0 (late Oct 2026). |
+| [anthropics/claude-code-action](https://github.com/anthropics/claude-code-action) | The most developed of the bunch. `docs/security.md` is the one to read — actor write-access checks (`src/github/validation/{permissions,actor,trigger}.ts`), hidden-markup list, default-skipping fork PRs, revoking app tokens on cancel. `docs/solutions.md` is a catalogue of workflow recipes. |
+| [github/gh-aw](https://github.com/github/gh-aw) | GitHub Agentic Workflows (GA Oct 2026). Reference for the opposite end of the simplicity spectrum (Markdown compiled into 1,000-line lockfiles) and for the **Safe Outputs** spec (read-only agent job → artifact → privileged publisher job, `@mention` defanging). |
 | [actions/toolkit](https://github.com/actions/toolkit) | What you'd reach for if this ever becomes a JavaScript action. `AGENTS.md` says when that would be. |
 | [actions/checkout](https://github.com/actions/checkout) | The canonical well-behaved action: input handling, `persist-credentials`, and how a widely-used action documents itself. |
 

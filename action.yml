@@ -227,6 +227,21 @@ inputs:
       is always built from the repository root, whatever this says.
     required: false
     default: '.'
+  fx_version:
+    description: >-
+      Exact fx release tag to install (for example `v0.0.18`), as a rollback
+      knob if a new release breaks CI. Leave empty to install the newest
+      stable release older than `minimum_release_age`.
+    required: false
+    default: ''
+  minimum_release_age:
+    description: >-
+      Minimum age of a stable fx GitHub release before this action installs it
+      (e.g. `24h`, `7d`, `0s`). Ignored when `fx_version` is set. Keeps a
+      freshly published release off CI for a day so day-0 regressions shake out
+      first.
+    required: false
+    default: '24h'
 
 outputs:
   response:
@@ -333,13 +348,65 @@ runs:
         ISSUE_NUMBER: ${{ github.event.issue.number }}
       run: bash "${{ github.action_path }}/scripts/react.sh" add
 
-    # fx ships weekly and there is no version input on purpose: pinning an
-    # agent to an old release ages badly, and the whole value here is that fx
-    # keeps getting better. No cache either: the download takes half a second,
+    # fx ships weekly. Defaulting to a 24h cooldown (`minimum_release_age`)
+    # keeps CI tracking current fx while avoiding day-0 regressions; `fx_version`
+    # is the rollback knob. No binary cache: the download takes half a second,
     # and issue and comment runs cannot save a cache anyway (#26).
     - name: Install fx
       shell: bash
-      run: curl -fsSL https://fx.sh/setup.sh | bash
+      env:
+        FX_VERSION: ${{ inputs.fx_version }}
+        MINIMUM_RELEASE_AGE: ${{ inputs.minimum_release_age }}
+        GH_TOKEN: ${{ inputs.github_token }}
+      run: |
+        set -euo pipefail
+        tag=''
+        if [ -n "$FX_VERSION" ]; then
+          [[ "$FX_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.]+)?$ ]] \
+            || { echo "::error::fx_version must be a release tag like v0.0.18 (got '$FX_VERSION')." >&2; exit 1; }
+          tag="$FX_VERSION"
+          echo "Installing pinned fx $tag" >&2
+        elif [ -n "$MINIMUM_RELEASE_AGE" ] && [ "$MINIMUM_RELEASE_AGE" != "0s" ] && [ "$MINIMUM_RELEASE_AGE" != "0" ]; then
+          [[ "$MINIMUM_RELEASE_AGE" =~ ^(0|[1-9][0-9]*)([smhdw])$ ]] \
+            || { echo "::error::minimum_release_age must look like 24h, 7d, or 0s (got '$MINIMUM_RELEASE_AGE')." >&2; exit 1; }
+          releases="$RUNNER_TEMP/fx-releases.json"
+          if gh api "repos/vercel-labs/fx/releases?per_page=30" > "$releases" 2>/dev/null && [ -s "$releases" ]; then
+            tag=$(AGE="$MINIMUM_RELEASE_AGE" python3 - "$releases" <<'PY'
+        import json, os, re, sys
+        from datetime import datetime, timedelta, timezone
+        m = re.fullmatch(r'(0|[1-9][0-9]*)([smhdw])', os.environ['AGE'])
+        units = {'s': 1, 'm': 60, 'h': 3600, 'd': 86400, 'w': 604800}
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=int(m.group(1)) * units[m.group(2)])
+        best = None
+        for r in json.load(open(sys.argv[1], encoding='utf-8')):
+            if not isinstance(r, dict) or r.get('draft') or r.get('prerelease'):
+                continue
+            t = r.get('tag_name', '')
+            tm = re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)', t)
+            if not tm or not r.get('published_at'):
+                continue
+            pub = datetime.fromisoformat(r['published_at'].replace('Z', '+00:00'))
+            if pub > cutoff:
+                continue
+            ver = tuple(int(x) for x in tm.groups())
+            if best is None or ver > best[0]:
+                best = (ver, t)
+        if best:
+            print(best[1])
+        PY
+            ) || tag=''
+          fi
+          if [ -n "$tag" ]; then
+            echo "Installing fx $tag (minimum_release_age=$MINIMUM_RELEASE_AGE)" >&2
+          else
+            echo "::warning::Could not resolve an fx release for minimum_release_age=$MINIMUM_RELEASE_AGE; falling back to latest." >&2
+          fi
+        fi
+        if [ -n "$tag" ]; then
+          curl -fsSL https://fx.sh/setup.sh | bash -s -- "$tag"
+        else
+          curl -fsSL https://fx.sh/setup.sh | bash
+        fi
 
     # FX_AUTO_UPGRADE=0: fx checks for a newer release on start and can
     # install it in place. In CI that is a second download, and a run that

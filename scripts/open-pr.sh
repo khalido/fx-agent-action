@@ -51,6 +51,22 @@ if grep -qzE "$skip" "$changed" 2>/dev/null; then
   grep -zvE "$skip" "$changed" > "$changed.f" || true
   mv "$changed.f" "$changed"
 fi
+# Exclude helper files build-prompt.sh dropped into the workspace (issues.json,
+# prs.json, ci-failures.log): if the agent removes or edits them, they must
+# neither break `git add` nor leak into the pull request.
+helpers="$RUNNER_TEMP/fx-helper-files.z"
+if [ -s "$helpers" ] && [ -s "$changed" ]; then
+  python3 - "$changed" "$helpers" <<'PY'
+import sys
+p, h = sys.argv[1], sys.argv[2]
+with open(h, 'rb') as fh:
+    skip = {x for x in fh.read().split(b'\0') if x}
+with open(p, 'rb') as fh:
+    keep = [x for x in fh.read().split(b'\0') if x and x not in skip]
+with open(p, 'wb') as fh:
+    fh.write(b''.join(x + b'\0' for x in keep))
+PY
+fi
 
 if [ ! -f "$signal" ]; then
   if [ -s "$changed" ]; then
@@ -149,7 +165,7 @@ fi
 # requests: say so in the comment rather than fail a step the answer already
 # describes as shipped. Any other push failure is still an error.
 if ! push_err=$(git push -q "https://x-access-token:${GH_TOKEN}@${host}/${GITHUB_REPOSITORY}.git" "HEAD:$branch" 2>&1); then
-  if printf '%s' "$push_err" | grep -qiE '403|permission|not permitted|write access'; then
+  if grep -qiE '403|permission|not permitted|write access' <<< "$push_err"; then
     echo "::warning::The agent asked for a pull request but the job's token cannot push a branch (give the job contents: write). Its edits are thrown away." >&2
     { echo "pr_url="; echo "pr_unpushed=true"; } >> "$GITHUB_OUTPUT"
     exit 0
@@ -173,6 +189,7 @@ body_file="$RUNNER_TEMP/fx-pr-body.md"
   printf '\n\n---\nOpened by [fx](https://fx.sh) · [run](%s/%s/actions/runs/%s). Nobody has reviewed this yet.\n' \
     "${GITHUB_SERVER_URL:-https://github.com}" "$GITHUB_REPOSITORY" "${GITHUB_RUN_ID:-}"
 } > "$body_file"
+python3 "$(dirname "$0")/sanitize.py" --defang-mentions "$body_file"
 
 # stderr stays on stderr: merged into stdout, a gh warning would become the
 # "URL" and end up rendered in the comment.

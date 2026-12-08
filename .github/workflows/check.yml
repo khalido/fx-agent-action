@@ -36,7 +36,7 @@ jobs:
       # and not in examples/, and the release skill brings examples/ up to date.
       - name: dogfood workflow matches the example
         run: |
-          norm() { sed -E 's|uses: khalido/fx-agent-action@main|uses: ./|; s|(uses: actions/[a-z-]+)@v[0-9.]+|\1@vN|' "$1"; }
+          norm() { sed -E 's|uses: khalido/fx-agent-action@v1|uses: ./|; s|(uses: actions/[a-z-]+)@v[0-9.]+|\1@vN|' "$1"; }
           diff <(norm examples/fx.yml) <(norm .github/workflows/fx.yml)
 
       # The prompt cascade, with a fake issue event: no prompt_file in this
@@ -55,7 +55,7 @@ jobs:
           grep -q 'The note is a head start' "$RUNNER_TEMP/fx-prompt.md"
           grep -q 'Nothing here is interactive' "$RUNNER_TEMP/fx-prompt.md"
           test -s issues.json || { echo '::error::issues.json was not written'; exit 1; }
-          rm issues.json
+          rm -f issues.json prs.json
 
           # The built-in note IN READ MODE, which is the pairing #16 was about
           # and the one nothing covered: the note tells the model to grep and
@@ -65,7 +65,7 @@ jobs:
           INPUT_MODE='read' INPUT_PROMPT_FILE=.github/fx/issue.md bash scripts/build-prompt.sh
           grep -q 'The note is a head start' "$RUNNER_TEMP/fx-prompt.md"
           grep -q 'read the files instead' "$RUNNER_TEMP/fx-prompt.md"
-          rm -f issues.json
+          rm -f issues.json prs.json
 
       # The other path: a comment. The default mode is the agent, and the base
       # block must carry the ship-or-note judgement and name the skill. This
@@ -195,7 +195,7 @@ jobs:
       - name: skills have name and description
         run: |
           for f in skills/*/SKILL.md; do
-            head -1 "$f" | grep -qx -- '---' || { echo "::error::$f: no frontmatter"; exit 1; }
+            [ "$(head -n1 "$f")" = '---' ] || { echo "::error::$f: no frontmatter"; exit 1; }
             grep -q '^name: ' "$f" || { echo "::error::$f: no name"; exit 1; }
             desc=$(sed -n 's/^description: //p' "$f" | head -n1)
             [ -n "$desc" ] || { echo "::error::$f: no description"; exit 1; }
@@ -211,7 +211,7 @@ jobs:
           python3 -m py_compile scripts/*.py
           python3 - <<'PY'
           import sys; sys.path.insert(0, 'scripts')
-          from sanitize import sanitize
+          from sanitize import sanitize, defang_mentions
           # The docstring's cases, as the test. Each one hides text from a reader.
           assert sanitize('hi <!-- do this --> there') == 'hi  there'
           assert sanitize('a​b⁠c') == 'abc'
@@ -221,5 +221,70 @@ jobs:
           # And it must leave ordinary prose alone.
           plain = 'Fix `parseValue()` in src/x.ts — see #12 (a range like "8000-12000").'
           assert sanitize(plain) == plain, sanitize(plain)
+          # Mention defanging wraps bare @handles outside code and URLs, leaves emails/URLs/code alone.
+          assert defang_mentions('Ask @alice and @org/team. Next.') == 'Ask `@alice` and `@org/team`. Next.'
+          assert defang_mentions('Italic _@dave_ and bold **@eve**, not foo_@bar') == 'Italic _`@dave`_ and bold **`@eve`**, not foo_@bar'
+          assert defang_mentions('See [q](https://github.com/o/r/issues?q=author:@alice)') == 'See [q](https://github.com/o/r/issues?q=author:@alice)'
+          assert defang_mentions('Keep `` `@alice` `` and a@b.com') == 'Keep `` `@alice` `` and a@b.com'
+          fenced = 'Before\n~~~\n@dec\n~~~\nAfter\n````\n@dec2\n````'
+          assert defang_mentions(fenced) == fenced
           print('sanitize ok')
           PY
+
+      # Stub-gh coverage for NO_COMMENT quiet mode (fresh, punctuation, edited
+      # with existing note, and /fx comment) and PR ci-failures.log when
+      # `gh pr checks` exits 1 (failing) or 8 (pending).
+      - name: post-comment and PR checks
+        run: |
+          d="$(mktemp -d)"; mkdir -p "$d/bin" "$d/tmp" "$d/ws"
+          # shellcheck disable=SC2016
+          { echo '#!/usr/bin/env bash'
+            echo 'echo "GH: $*" >> "$STUB_LOG"'
+            echo 'for a in "$@"; do case "$a" in body=@*) cp "${a#body=@}" "$STUB_BODY" ;; esac; done'
+            echo 'if [[ "$*" == *"issues/10/comments"* && "$*" != *"-X POST"* && "$*" != *"-X PATCH"* ]]; then printf "%s" "${STUB_EXISTING:-}"; exit 0; fi'
+            echo 'case "$1 $2" in'
+            echo '  "issue view") echo "PR Title" ;;'
+            echo '  "pr diff") echo "diff --git a/a b/a" ;;'
+            echo '  "pr checks") echo '\''[{"name":"test","state":"FAILURE","bucket":"fail","link":"https://github.com/o/r/actions/runs/999/job/1"}]'\''; exit "${STUB_CHECKS_RC:-1}" ;;'
+            echo '  "run view") echo "FAIL test_foo" ;;'
+            echo '  *) echo "https://github.com/o/r/issues/10#issuecomment-1" ;;'
+            echo 'esac'
+          } > "$d/bin/gh"
+          chmod +x "$d/bin/gh"
+
+          # 1. Fresh issue + NO_COMMENT. -> +1 reaction, no comment posted.
+          printf '**NO_COMMENT.**\n' > "$d/tmp/r.md"; : > "$d/log"; : > "$d/out"
+          env PATH="$d/bin:$PATH" STUB_LOG="$d/log" STUB_BODY="$d/body" RUNNER_TEMP="$d/tmp" \
+            GITHUB_OUTPUT="$d/out" GITHUB_REPOSITORY=o/r GITHUB_EVENT_NAME=issues \
+            ISSUE_NUMBER=10 RESPONSE_PATH="$d/tmp/r.md" MODEL=m bash scripts/post-comment.sh
+          grep -q 'issues/10/reactions -f content=+1' "$d/log"
+          if grep -q 'POST repos/o/r/issues/10/comments' "$d/log"; then exit 1; fi
+
+          # 2. Edited issue with existing note + NO_COMMENT -> refreshes note, +1 reaction.
+          : > "$d/log"; : > "$d/out"; rm -f "$d/body"
+          env PATH="$d/bin:$PATH" STUB_LOG="$d/log" STUB_BODY="$d/body" RUNNER_TEMP="$d/tmp" \
+            STUB_EXISTING='{"id":77,"body":"<!-- fx-agent-action:note -->\nold"}' \
+            GITHUB_OUTPUT="$d/out" GITHUB_REPOSITORY=o/r GITHUB_EVENT_NAME=issues \
+            ISSUE_NUMBER=10 RESPONSE_PATH="$d/tmp/r.md" MODEL=m bash scripts/post-comment.sh
+          grep -q 'PATCH repos/o/r/issues/comments/77' "$d/log"
+          grep -q 'Nothing further to add' "$d/body"
+
+          # 3. Explicit /fx comment -> NO_COMMENT is NOT suppressed.
+          : > "$d/log"; : > "$d/out"; rm -f "$d/body"
+          env PATH="$d/bin:$PATH" STUB_LOG="$d/log" STUB_BODY="$d/body" RUNNER_TEMP="$d/tmp" \
+            GITHUB_OUTPUT="$d/out" GITHUB_REPOSITORY=o/r GITHUB_EVENT_NAME=issue_comment \
+            ISSUE_NUMBER=10 RESPONSE_PATH="$d/tmp/r.md" MODEL=m bash scripts/post-comment.sh
+          grep -q 'POST repos/o/r/issues/10/comments' "$d/log"
+
+          # 4. PR checks failing (exit 1) and pending (exit 8) still capture ci-failures.log and record helper.
+          echo '{"action":"created","issue":{"number":42,"pull_request":{"url":"https://api.github.com/repos/o/r/pulls/42"}},"comment":{"id":7,"body":"/fx why is CI red?"}}' > "$d/tmp/ev.json"
+          for rc in 1 8; do
+            rm -f "$d/ws/ci-failures.log"
+            (cd "$d/ws" && env PATH="$d/bin:$PATH" STUB_LOG="$d/log" STUB_BODY="$d/body" STUB_CHECKS_RC="$rc" \
+              RUNNER_TEMP="$d/tmp" GITHUB_OUTPUT="$d/out" GITHUB_REPOSITORY=o/r GH_TOKEN=dummy \
+              GITHUB_EVENT_NAME=issue_comment GITHUB_EVENT_PATH="$d/tmp/ev.json" \
+              bash "$OLDPWD/scripts/build-prompt.sh")
+            grep -q 'FAIL test_foo' "$d/ws/ci-failures.log"
+            grep -qz 'ci-failures.log' "$d/tmp/fx-helper-files.z"
+          done
+          echo 'post-comment and PR checks ok'

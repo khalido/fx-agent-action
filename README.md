@@ -2,18 +2,17 @@
 
 [![check](https://github.com/khalido/fx-agent-action/actions/workflows/check.yml/badge.svg)](https://github.com/khalido/fx-agent-action/actions/workflows/check.yml)
 
-An agent on your issues. Open one and [fx](https://fx.sh), Vercel Labs'
-coding agent, reads the code and leaves a note: where the issue lives, what
-already exists, and the answer when the issue is a question.
+An agent on your GitHub issues and pull requests, powered by [fx](https://fx.sh) (Vercel Labs' terminal coding agent). Runs on your own GitHub runner — no app to install, no hosted service in the middle.
 
-Comment `/fx` with a question and it answers. Say "fix this" and it makes the
-change, runs your checks and opens a draft pull request. If the change is too
-big for one run, it says what it would change instead. Each comment gets
-its own reply, edited in place when you edit the comment. It runs on your own
-runner, with no app to install and no service in the middle.
+Open an issue and fx reads the code, git history, and open PRs, then leaves a short note: where the issue lives, what already exists, or the answer if it's a question. If the issue is already clear and there's nothing non-obvious to add, it stays quiet and leaves a 👍 instead.
+
+Comment `/fx` with a question and it answers. Ask it to fix or add something and it makes the change, runs your checks, and opens a draft pull request. If the job is too big for one run, it says what to change instead. Edit your issue or comment and its reply updates in place.
+
+## Quickstart
+
+Drop this workflow into `.github/workflows/fx.yml`:
 
 ```yaml
-# .github/workflows/fx.yml
 name: fx
 on:
   issues:
@@ -23,14 +22,8 @@ on:
 jobs:
   fx:
     if: >-
-      (github.event_name == 'issues' && github.event.issue.state == 'open' &&
-       github.event.issue.user.type != 'Bot' &&
-       (github.event.repository.private ||
-        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)))
-      || (github.event_name == 'issue_comment' && contains(github.event.comment.body, '/fx') &&
-          github.event.comment.user.type != 'Bot' &&
-          (github.event.repository.private ||
-           contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)))
+      (github.event_name == 'issues' && github.event.issue.state == 'open' && github.event.issue.user.type != 'Bot') ||
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '/fx') && github.event.comment.user.type != 'Bot')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
@@ -45,12 +38,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: khalido/fx-agent-action@main
+      - uses: khalido/fx-agent-action@v1
         env:
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
         with:
           max_steps: '60'
 ```
+
+Create a budgeted [AI Gateway](https://vercel.com/ai-gateway) key, save it as a secret, and allow Actions to open pull requests:
 
 ```bash
 vercel ai-gateway api-keys create --name fx-REPO --limit 3 --refresh-period weekly --include-byok
@@ -59,181 +54,119 @@ gh api -X PUT repos/OWNER/REPO/actions/permissions/workflow \
   -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true
 ```
 
-That is the setup. The [Vercel CLI](https://vercel.com/docs/cli) makes an
-[AI Gateway](https://vercel.com/ai-gateway) key for this repo alone, with a
-$3 budget that resets every week. `gh secret set` prompts for the key, which
-keeps it out of your shell history; an unattended script passes `--body`. The
-last command turns on the setting that lets a workflow open a pull request.
+AI Gateway works with Vercel credits **or your own API keys (BYOK)** for Anthropic, OpenAI, Google, and DeepSeek — `--include-byok` makes the $3/week cap cover your own keys too. `gh secret set` prompts for the key so it stays out of shell history.
 
-[`examples/fx.yml`](examples/fx.yml) is the same file with comments, and this
-repo runs it on itself.
+On a public repo, copy [`examples/fx.yml`](examples/fx.yml) instead — its `if:` also checks `author_association` so a stranger's issue skips before booting a runner.
+
+### Or paste this into your coding agent
+
+```text
+Set up khalido/fx-agent-action@v1 in this repo. Start from
+https://raw.githubusercontent.com/khalido/fx-agent-action/main/llms.txt,
+pick the right mode for this repo (if main auto-deploys without branch
+protection, use `mode: answer`, `contents: read`, and `memory: false`;
+otherwise use the default `agent` mode), add `.github/workflows/fx.yml`, and
+give me the exact commands to create the AI Gateway key and set the secret.
+```
 
 ## What happens
 
 ```mermaid
 flowchart TD
-    I[Issue opened or edited<br/>by someone with write access] --> N[note<br/>built-in prompt]
-    N --> NC[One note comment<br/>rewritten in place on every edit]
+    I[Open issue opened or edited<br/>by someone with write access] --> N[Built-in issue note]
+    N --> Q{Something useful to add?}
+    Q -- no --> TU[👍 reaction, no comment]
+    Q -- yes --> NC[One note comment<br/>refreshed on edits]
     C["Comment containing /fx"] --> G{Write access<br/>and not a bot?}
     G -- no --> X[Run fails, nothing posted]
-    G -- yes --> A[The agent: reads, searches,<br/>runs commands, edits the checkout]
+    G -- yes --> A[fx reads, searches,<br/>runs commands, edits checkout]
     A --> D{Asked for a change,<br/>and it fits one run?}
-    D -- no --> AC[A reply under that comment<br/>rewritten if the comment is edited]
-    D -- yes --> PR[Draft pull request<br/>from what it changed] --> AC
+    D -- no --> AC[Reply under that comment<br/>refreshed on edits]
+    D -- yes --> PR[Draft PR from what changed] --> AC
 ```
 
-Edit the issue and the note refreshes. Edit your comment and its reply
-refreshes. Nothing merges without a person.
+Nothing merges without a person.
 
 ## Talking to it
 
-**`/fx why is the sync running twice?`** reads the repo, the thread and the
-git history, tries things in the checkout and runs the tests, then answers.
-The checkout is thrown away.
+- **`/fx why is the sync running twice?`** Reads the repo, thread, and git history, runs checks in the checkout, and answers. The checkout is thrown away.
+- **`/fx add a retry to the API client`** Makes the change, runs your repo's checks, and opens a draft PR linked from the comment. If it's too big for one run or needs a human decision, it posts a note saying what to change instead.
+- **Never want a pull request?** Set `mode: answer` — fx keeps its shell to verify fixes, but nothing is committed or pushed. To make a push impossible, also set `contents: read` and `memory: false`. Use all three on any repo where `main` deploys on push without branch protection. `mode: read` removes the shell too.
 
-**`/fx add a retry to the API client`** makes the change, runs your checks,
-and what changed becomes a branch and a draft PR linked from the comment. The
-agent decides that: when the change is bigger than one run or needs a call
-that is not its to make, it says what it would change and where, and what a
-stronger agent or a person should pick up. There is no magic word; the
-workflow's `permissions:` block is what decides whether it can push at all.
+`/fx` matches as a whole word anywhere outside a quoted line, any case. Set `trigger: '/fx, /agent'` for multiple phrases (and widen the job `if:` to match). It's a slash command, not `@fx`, because `@fx` is a real person on GitHub.
 
-**Never want a pull request?** Set `mode: answer`. The agent keeps its
-shell, so it still runs your tests and tries the fix, but nothing is pushed.
-To make a push impossible, not merely unasked for, also set
-`contents: read` and `memory: false`. Use all three on a repo where `main`
-deploys on push. `mode: read`
-also takes the shell away, so the agent can only read.
+## Customizing behavior
 
-`/fx` can go anywhere in the comment, in any case, but not in a quoted
-line. `trigger: '/fx, /agent'` accepts several phrases; widen the job's `if:`
-to match. It is a slash and not a mention because `@fx` is a real person on
-GitHub.
+The built-in issue note lives in [`prompts/issue.md`](prompts/issue.md). Tune it for your repo in four ways:
 
-## Changing what it says
+- **Repo facts go in [`AGENTS.md`](https://agents.md).** fx reads it on every run, the same file your laptop agents read. Put CI-only instructions under `## In CI`.
+- **Skills.** The action ships `open-pr` and `compare-models` under [`skills/`](skills/) and copies them (plus any `.github/fx/skills/` in your repo) into fx's isolated `FX_HOME`. fx also discovers your repo's existing skill folders. Set `skills: false` to skip the copy. See [`docs/skills.md`](docs/skills.md).
+- **Memory.** On by default. fx reads and edits `MEMORY.md` on an orphan `agent-memory` branch — never your default branch. Only runs by people with write access push updates; when it exceeds `memory_lines`, one tool-free call compacts it. Delete the branch to reset, or set `memory: false`.
+- **Replace the note.** Add `.github/fx/issue.md` to override the built-in note on issue events. Use `prompt` or `prompt_file` to override every event on a job.
 
-The built-in note is [`prompts/issue.md`](prompts/issue.md). When it gets
-better here, it gets better in every repo on the next run. Your repo changes
-what the agent does in four ways.
+## Security and access
 
-**What your repo wants goes in [`AGENTS.md`](https://agents.md).** fx reads
-it on every run, the same file your other agents read, and it may add to or
-adjust the task. To add to the note, write two lines there: "when you leave a
-note on an issue, name the design doc that covers it; anything that needs
-taste is the maintainer's call". Put them under `## In CI` to keep them apart
-from laptop instructions like "run the app and click".
+The action runs two checks first (matching [claude-code-action](https://github.com/anthropics/claude-code-action)): write access on issue/PR events, and a human actor on every event. If either fails, the run exits before installing fx. `allowed_non_write_users` and `allowed_bots` only combine with `mode: read` (no shell, no edits, no PR).
 
-**Skills.** The action ships two under [`skills/`](skills/): `open-pr`, how
-a change ships, and `compare-models`, how to judge a gateway model. They are
-copied into fx's skill folder on the runner for that run. fx also finds the
-skill folders already in your repo. For skills only this agent should have,
-use `.github/fx/skills/`. `skills: false` turns the copy off.
-[`docs/skills.md`](docs/skills.md) lists the candidates for more.
-
-**Memory.** On by default. The agent keeps one `MEMORY.md` on an `agent-memory` branch:
-what earlier runs learned about this repo. Each run reads it first and may
-edit it with its ordinary tools. The action pushes it back only from runs by
-people with write access. When it grows past `memory_lines`, one cheap call
-compacts it. Read it or edit it on the branch, or delete the branch to
-forget. The push needs `contents: write`; fx never holds that token.
-
-**A different note goes in `.github/fx/issue.md`.** When that file exists
-the action uses it on issue events instead of the built-in note. Start from
-the built-in text. `prompt` or `prompt_file` replaces the instruction for
-every event the job handles, which suits a job that is not the note. On a
-`/fx` comment, the comment is the prompt.
-
-## Who can trigger a run, and what it can do
-
-The action runs two checks first, the same two
-[claude-code-action](https://github.com/anthropics/claude-code-action) runs:
-write access to the repo on issue and PR events, and a human actor on every
-event. If either says no, the run fails. `allowed_non_write_users` and
-`allowed_bots` are the exceptions, and they only work with `mode: read`,
-which has no shell and opens nothing. Keep the `if:` on the job too: it stops
-a stranger's `/fx` from starting a runner at all.
-
-Everyone with write access can get a draft PR opened, because the agent
-decides when a request is worth a pull request. The workflow's
-`permissions:` block decides what the agent can do, and branch protection is
-what makes "at most a draft PR" true. The thread goes to the model as
-evidence, with hidden markup stripped. The agent reads your repo's
-`AGENTS.md` and skill folders, the same ones your laptop agent uses. Anyone
-who can trigger a run can spend the key, so give the key its own budget. The
-[guide](docs/guide.md#before-you-turn-it-on) has the full list, including
-what a private repo on the free plan, which cannot have
-[branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches),
-is trusting.
+- `fx` never holds `GH_TOKEN`; the checkout runs with `persist-credentials: false`, and `open-pr.sh` refuses to push to the default branch.
+- Hidden markup (HTML comments, zero-width chars, image alt text, hidden attributes) is stripped from GitHub threads before reaching the model; secrets and bare `@mentions` are scrubbed before posting.
+- Your workflow's `permissions:` block and branch protection are the real boundaries. Read the full threat model — including free-plan private repos without branch protection — in [docs/guide.md](docs/guide.md#before-you-turn-it-on).
 
 ## Inputs
 
 All optional.
 
-| Input | Default | |
+| Input | Default | Description |
 |---|---|---|
-| `prompt` | the comment, or the built-in note on an issue event | What to ask. The thread is appended below it. |
-| `prompt_file` | | Instructions in a file in your repo. Wins over `prompt` and the built-in note when it exists. |
+| `prompt` | comment text, or built-in note on `issues` | What to ask. The thread is appended below it. |
+| `prompt_file` | | File in your repo with instructions. Beats `prompt` and the built-in note when present. |
 | `model` | `deepseek/deepseek-v4.1-flash-1017` | Any [AI Gateway model id](https://vercel.com/ai-gateway/models). |
-| `mode` | `agent` | What a run may do. `agent` ships: shell, edits, and a draft PR when it decides to. `answer` verifies: the same shell, nothing ever committed or opened. `read` only reads: no shell, no PR. |
-| `memory` | `true` | One `MEMORY.md` on an orphan branch, read before and pushed after each run. Your default branch is never touched. |
-| `memory_branch`, `memory_repo`, `memory_lines` | `agent-memory`, this repo, `80` | Where the memory lives and how long it may get. |
-| `skills` | `true` | Copy the action's skills and the repo's `.github/fx/skills/` to fx on the runner. |
-| `trigger` | `/fx` | Whole word, anywhere in the comment. Comma-separate several. |
-| `allowed_non_write_users` | | Logins exempt from the write check, or `*`. |
-| `allowed_bots` | | Bots allowed to trigger, with or without `[bot]`, or `*`. |
-| `max_steps` | `30` | Cap on the tool loop. Set here, so a repo's `.fx.json` cannot raise it. |
-| `effort` | fx's `auto` | Reasoning effort, `low` to `max`, on models that have it. |
-| `provider_order` | `wafer, baseten` | Up to 8 gateway providers to try first, then the gateway's own choice. Empty leaves it all to the gateway. |
-| `timeout_minutes` | `10` | Stop fx after this long, so an unreachable model still ends in a comment. Keep it under the job's `timeout-minutes`. |
-| `max_cost` | `2` | Fail when the footer's `~` cost estimate is over this many dollars, after the fact. A PR the agent asked for still opens. |
-| `post` | `comment` | `none` leaves the answer on the `response` output. |
-| `comment_key` | | Keeps this job's comment apart from another fx job's. |
-| `session_artifact` | `true` | The run as one HTML file on the run page. |
-| `github_token` | the workflow's | An App token for a named bot and CI on its PRs; [guide](docs/guide.md#a-bot-with-its-own-name). |
-| `include_thread`, `include_diff` | `true` | What the agent sees besides title and body. |
-| ~~`shell`~~, ~~`pr_model`~~ | | Removed in 1.1.0. Passing either fails the run and names the replacement; `shell: true` + `mode: read` is now `mode: answer`. |
+| `mode` | `agent` | `agent` (shell + draft PR), `answer` (shell, never pushes), or `read` (no shell, no PR). |
+| `memory` | `true` | Keep `MEMORY.md` on an orphan branch across runs. |
+| `memory_branch`, `memory_repo`, `memory_lines` | `agent-memory`, this repo, `80` | Where memory lives and its compaction cap. |
+| `skills` | `true` | Copy shipped skills and `.github/fx/skills/` into fx on the runner. |
+| `trigger` | `/fx` | Whole word outside quotes; comma-separate several. |
+| `allowed_non_write_users` | | Logins exempt from the write check, or `*` (`mode: read` only). |
+| `allowed_bots` | | Bots allowed to trigger, with or without `[bot]`, or `*` (`mode: read` on issue/PR events). |
+| `max_steps` | `30` | Hard cap on the tool loop (cannot be raised by `.fx.json`). |
+| `effort` | fx's `auto` | Reasoning effort (`low` to `max`) for models that support it. |
+| `provider_order` | `wafer, baseten` | Up to 8 gateway provider slugs to try first; empty uses gateway default. |
+| `fx_version` | | Pin an exact fx release tag (e.g. `v0.0.18`) to roll back if needed. |
+| `minimum_release_age` | `24h` | Minimum age of a stable fx release before installing (`24h`, `7d`, `0s`). Ignored if `fx_version` is set. |
+| `timeout_minutes` | `10` | Kill fx after this long so an outage still posts a comment. Keep under the job timeout. |
+| `max_cost` | `2` | Fail the step if the estimated cost exceeds this many US dollars. |
+| `post` | `comment` | `none` skips posting and leaves the answer on the `response` output. |
+| `comment_key` | | Keeps two fx jobs on the same thread in separate comments. |
+| `session_artifact` | `true` | Upload the full run (including subagents) as one HTML file, kept 7 days. |
+| `github_token` | workflow token | Pass a GitHub App token for a custom bot name and CI on agent PRs; see [guide](docs/guide.md#a-bot-with-its-own-name). |
+| `include_thread`, `include_diff` | `true` | Include comments and PR diffs in context. |
+| ~~`shell`~~, ~~`pr_model`~~ | | Removed in 1.1.0; passing either fails with a migration message. |
 | `issue_number`, `branch_prefix`, `working_directory` | | See [`action.yml`](action.yml). |
 
-Outputs: `response`, `cost`, `steps`, `session_id`, `comment_url`, `pr_url`.
+**Outputs:** `response`, `cost`, `steps`, `session_id`, `comment_url`, `pr_url`.
 
 ## Examples
 
-- **[fx](examples/fx.yml)**: the one above, with comments.
-- **[pr-review](examples/pr-review.yml)**: a review on open and on push, under 200 words, no praise.
-- **[triage](examples/triage.yml)**: labels from the ones the repo has. The agent picks, the workflow applies.
-- **[build-it](examples/build-it.yml)**: comments only, on a stronger model.
-- **[weekly-deps](examples/weekly-deps.yml)**: bump, run your checks, one PR a week with a note.
+- **[fx](examples/fx.yml)**: the full commented workflow this repo runs on itself.
+- **[pr-review](examples/pr-review.yml)**: PR review on open and push, under 200 words, no praise.
+- **[triage](examples/triage.yml)**: picks labels from the repo's existing set; the workflow applies them.
+- **[build-it](examples/build-it.yml)**: `/fx` comments only, on a stronger model.
+- **[weekly-deps](examples/weekly-deps.yml)**: weekly dependency bumps, checks, and one draft PR.
 - **[minimal-no-action](examples/minimal-no-action.yml)**: fx in two `run:` lines, no action at all.
 
-## When it goes wrong
+## Debugging a bad answer
 
-Every run uploads the session as one HTML file, kept a week: every tool
-call with its arguments and result, web searches included. Read it before
-guessing. The comment footer names the model and the provider that served it,
-the tokens, the estimated cost, the time and a link to the run. A rewritten
-comment lists its earlier runs and a total.
+Open the `fx-session-<run_id>` HTML artifact on the workflow run page before guessing: it shows every tool call, argument, result, web search, and subagent turn. The comment footer shows the model, serving provider, tokens, estimated cost, duration, commit SHA, and run link.
 
 ## Why fx
 
-I tried the bigger agents in this seat first. claude-code-action and
-opencode's action are good, and heavy: slow to start, an app or a service in
-the middle, more than an issue note needs. shaftoe's pi action was closer,
-and this one took its comment marker and its 👀, but pi wants extensions for
-the basics, and every extension I picked up did a billion things when I
-wanted one. I started building my own. Then fx: skills, MCP, web search and
-fetch, sessions you can read afterwards, one binary, none of it in the way.
-This action is the GitHub plumbing around it and nothing else.
+I tried the bigger agents in this seat first. `claude-code-action` and `opencode`'s old action are good, and heavy: slow to start, an app or service in the middle, more than an issue note needs. `shaftoe`'s pi action was closer — this action borrowed its comment marker and 👀 spinner — but pi wanted extensions for the basics, and every extension did ten things when I wanted one. Then fx landed: skills, MCP, web search and fetch, readable sessions, one 6 MB binary, nothing in the way. This action is just the GitHub plumbing around it.
 
-## The rest
+## More
 
-[docs/guide.md](docs/guide.md) is everything else in one file: the three
-modes, the prompt layer by layer, the actor checks in detail, pull requests
-and App tokens, cost, and what fails on the first day. For an agent, the
-raw copy is
-`https://raw.githubusercontent.com/khalido/fx-agent-action/main/docs/guide.md`.
-[docs/prior-art.md](docs/prior-art.md) is what the other coding-agent actions
-do and where this one differs. Working on the action itself?
-[`AGENTS.md`](AGENTS.md), and fx's docs at
-[fx.sh/llms.txt](https://fx.sh/llms.txt) first.
+- [llms.txt](llms.txt) — index of raw docs and examples for coding agents ([raw](https://raw.githubusercontent.com/khalido/fx-agent-action/main/llms.txt)).
+- [docs/guide.md](docs/guide.md) — full reference ([raw](https://raw.githubusercontent.com/khalido/fx-agent-action/main/docs/guide.md)).
+- [docs/prior-art.md](docs/prior-art.md) — how other coding-agent actions work and where this one differs.
+- [AGENTS.md](AGENTS.md) — contributor guide (and [fx.sh/llms.txt](https://fx.sh/llms.txt) for fx itself).
 
 Apache-2.0, the same license as fx.

@@ -1,0 +1,25 @@
+# fx-agent-action
+
+> A composite GitHub Action that runs [fx](https://fx.sh) (Vercel Labs' coding agent) on GitHub issues and pull requests — posting one refreshed comment, or opening a draft pull request when asked. No app to install, no hosted service in the middle.
+
+Use `khalido/fx-agent-action@v1` in workflows. If the target repo auto-deploys `main` on push without branch protection (common on GitHub Free private repos), configure `mode: answer`, `contents: read`, and `memory: false`.
+
+## Setup
+
+- [README](https://raw.githubusercontent.com/khalido/fx-agent-action/main/README.md): Quickstart workflow, AI Gateway key setup (supports BYOK), inputs, and outputs.
+- [Guide](https://raw.githubusercontent.com/khalido/fx-agent-action/main/docs/guide.md): Full reference — the three modes (`agent`, `answer`, `read`), actor checks, memory, pull requests, App tokens, cost, and threat model.
+- [Action metadata](https://raw.githubusercontent.com/khalido/fx-agent-action/main/action.yml): Exact inputs, defaults, outputs, and step sequence.
+
+## Examples
+
+- [Default workflow (fx.yml)](https://raw.githubusercontent.com/khalido/fx-agent-action/main/examples/fx.yml): Issue notes + `/fx` comments in one job; copy to `.github/workflows/fx.yml`.
+- [PR review](https://raw.githubusercontent.com/khalido/fx-agent-action/main/examples/pr-review.yml): Short review on open and push, skipping forks.
+- [Issue triage](https://raw.githubusercontent.com/khalido/fx-agent-action/main/examples/triage.yml): Read-only label picker; workflow applies labels.
+- [Comments only (build-it)](https://raw.githubusercontent.com/khalido/fx-agent-action/main/examples/build-it.yml): `/fx` replies on a stronger model without automatic issue notes.
+- [Weekly deps](https://raw.githubusercontent.com/khalido/fx-agent-action/main/examples/weekly-deps.yml): Scheduled dependency updates in one draft PR.
+
+## Customization & Reference
+
+- [Built-in issue note prompt](https://raw.githubusercontent.com/khalido/fx-agent-action/main/prompts/issue.md): Default `issues` prompt (override with `.github/fx/issue.md`).
+- [Skills guide](https://raw.githubusercontent.com/khalido/fx-agent-action/main/docs/skills.md): Shipped skills (`open-pr`, `compare-models`) and `.github/fx/skills/`.
+- [fx documentation index](https://fx.sh/llms.txt): Upstream docs for the `fx` CLI itself.

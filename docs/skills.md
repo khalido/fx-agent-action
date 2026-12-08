@@ -55,13 +55,13 @@ Checking a gateway model: catalog, what people hit, and fit with this repo.
 
 **Build when:** someone types `/fx update the deps` and gets an answer that skips the checks.
 
-### `ci-failure` (needs an action step first)
+### `ci-failure`
 
 **What:** explain why a PR's checks are red, and fix it when the fix is small.
 
-**Why:** people would likely ask this often, but the agent can't read the logs. A step with the token would fetch the failed checks' logs on PR events (`gh run view --log-failed`) into a file, the way `issues.json` is fetched. The skill reads that file.
+**Why:** people ask this often, and `build-prompt.sh` now pre-fetches failing PR check names and failed GitHub Actions logs into `ci-failures.log` when the token can read checks/Actions, so the agent has the failure output without holding `GH_TOKEN`.
 
-**Build when:** this is the next feature after the ones above. It's the only candidate that needs action code.
+**Build when:** `/fx why is CI red?` runs miss the log or skip checking whether the failure is flaky vs. caused by the PR.
 
 ## Considered and dropped
 
