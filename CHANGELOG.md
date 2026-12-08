@@ -8,6 +8,39 @@ break and how a release is cut.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-08
+
+Checked against fx 0.0.18.
+
+### Added
+
+- `fx_version` and `minimum_release_age` (default `24h`) inputs so CI tracks
+  current `fx` releases after a 1-day cooldown while keeping an explicit
+  rollback pin (`v0.0.18`) or `0s` opt-out.
+- Automatic issue notes can now stay quiet when there is nothing non-obvious
+  to add: replying `NO_COMMENT` skips posting on a fresh issue (or refreshes
+  an existing note to one line on `issues: edited`) and leaves a 👍 reaction
+  instead.
+- `build-prompt.sh` pre-fetches open pull requests into `prs.json` on
+  `issues` events (alongside `issues.json`) and failing PR check summaries +
+  failed GitHub Actions logs into `ci-failures.log` on PR events when the
+  token has permission, keeping `GH_TOKEN` out of `fx`. Pre-fetched helper
+  files are excluded from `open-pr.sh` diffs so deleting or editing them never
+  breaks PR creation or leaks into a PR.
+
+### Changed
+
+- Switched `README.md`, `docs/guide.md`, and all `examples/*.yml` from
+  `@main` to `@v1`, shortened the README quickstart workflow, noted BYOK
+  support through AI Gateway, and added `llms.txt` plus a copy-paste prompt
+  for setting up the action with a coding agent.
+- Bare `@mentions` in agent comments and PR bodies are wrapped in backticks
+  outside code blocks and URLs before publishing so replies never accidentally
+  page GitHub users or teams.
+- Tightened `open-pr` (and the base prompt) against scope creep and
+  hand-edited dependency versions; unrelated bugs or code smells spotted
+  nearby are left out of the diff and mentioned in a short note instead.
+
 ### Fixed
 
 - Guard the `issues` trigger in `examples/fx.yml` and `README.md` with
@@ -423,7 +456,8 @@ what changed.
   [`docs/agent-memory.md`](docs/agent-memory.md) as the surveys behind the
   choices.
 
-[Unreleased]: https://github.com/khalido/fx-agent-action/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/khalido/fx-agent-action/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/khalido/fx-agent-action/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/khalido/fx-agent-action/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/khalido/fx-agent-action/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/khalido/fx-agent-action/compare/v1.2.0...v1.3.0
